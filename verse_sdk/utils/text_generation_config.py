@@ -79,6 +79,7 @@ def get_text_generation_config() -> TextGenerationConfig:
             raise ValueError('VERSE_TEXT_MAX_TOKENS must be a positive integer') from None
     try:
         extra_body = json.loads(os.getenv('VERSE_TEXT_EXTRA_BODY', '{}'), parse_constant=_reject_non_json_number)
+        json.dumps(extra_body, allow_nan=False)
     except (ValueError, TypeError):
         raise ValueError('VERSE_TEXT_EXTRA_BODY must be a JSON object') from None
     if not isinstance(extra_body, dict):
@@ -86,4 +87,6 @@ def get_text_generation_config() -> TextGenerationConfig:
     reserved = {'model', 'messages', 'stream', 'temperature', 'max_tokens', 'api_key', 'base_url'}
     if reserved.intersection(extra_body):
         raise ValueError('VERSE_TEXT_EXTRA_BODY cannot override model, messages, stream, temperature, max_tokens, or client credentials')
+    if max_tokens is not None and 'max_completion_tokens' in extra_body:
+        raise ValueError('VERSE_TEXT_EXTRA_BODY cannot set max_completion_tokens while VERSE_TEXT_MAX_TOKENS is configured')
     return TextGenerationConfig(base_url, model, api_key_env, api_key, max_tokens, extra_body)

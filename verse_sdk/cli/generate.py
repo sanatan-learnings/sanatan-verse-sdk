@@ -497,8 +497,8 @@ def normalize_transliteration_markers(transliteration: str, devanagari_text: str
     return f"{transliteration.strip()} {devanagari_marker}".strip()
 
 
-def content_section_header(line: str) -> Optional[str]:
-    """Recognize section headings, never keywords embedded in translations."""
+def _parse_content_section_header(line: str) -> Optional[Tuple[str, Optional[str], str]]:
+    """Return a section, optional language and inline answer for a complete heading."""
     sections = [
         ('VERSE TITLE', 'title'), ('TRANSLITERATION', 'transliteration'),
         ('PHONETIC NOTES', 'phonetic_notes'), ('WORD-BY-WORD MEANINGS', 'word_meanings'),
@@ -509,13 +509,47 @@ def content_section_header(line: str) -> Optional[str]:
     heading = line.replace('**', '').strip().strip('*# ').strip()
     for number, (label, section) in enumerate(sections, 1):
         if heading == f'{number}.':
-            return section
+            return section, None, ''
         # Keep legacy STORY headings as an alias for STORY & CONTEXT.
         labels = '(?:STORY & CONTEXT|STORY)' if section == 'story' else re.escape(label)
-        pattern = rf'(?:{number}\.\s*)?{labels}(?:\s*\([^)]*\))?\s*:?(?:\s*[—–-]\s*.*)?'
-        if re.fullmatch(pattern, heading, re.IGNORECASE):
-            return section
+        pattern = rf'(?:{number}\.\s*)?{labels}(?=$|[\s(:—–-])(?:\s*\(([^)]*)\))?(.*)'
+        match = re.fullmatch(pattern, heading, re.IGNORECASE)
+        if not match:
+            continue
+        note, suffix = match.groups()
+        language = None
+        if note and note.lower() in {'english', 'hindi', 'हिंदी'}:
+            language = 'en' if note.lower() == 'english' else 'hi'
+        suffix = suffix.strip()
+        if suffix.startswith(':'):
+            suffix = suffix[1:].strip()
+        if not suffix:
+            return section, language, ''
+        language_suffix = re.fullmatch(
+            r'(?:[—–-]\s*)?(English|Hindi|हिंदी)(?:\s*:\s*(.*))?', suffix, re.IGNORECASE)
+        if language_suffix:
+            language = 'en' if language_suffix[1].lower() == 'english' else 'hi'
+            return section, language, language_suffix[2] or ''
+        # The prompt uses a descriptive dash suffix for this heading only.
+        if section == 'phonetic_notes' and re.fullmatch(r'[—–-]\s*.+', suffix):
+            return section, language, ''
     return None
+
+
+def content_section_header(line: str) -> Optional[str]:
+    """Recognize complete headings, not section words inside ordinary prose."""
+    parsed = _parse_content_section_header(line)
+    return parsed[0] if parsed else None
+
+
+def _has_generated_text(value) -> bool:
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(_has_generated_text(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_generated_text(item) for item in value)
+    return False
 
 
 def canonical_neighbor_context(collection: str, verse_id: str, target_text: str,
@@ -533,7 +567,15 @@ def canonical_neighbor_context(collection: str, verse_id: str, target_text: str,
             sequence = data['_meta']['sequence']
             if not isinstance(sequence, list):
                 return ''
-            if data[verse_id]['devanagari'] != target_text:
+            sequence = filter_chapter_based_sequence(sequence)
+
+            def canonical_text(key):
+                entry = data.get(key)
+                if isinstance(entry, str):
+                    return entry
+                return entry.get('devanagari') if isinstance(entry, dict) else None
+
+            if canonical_text(verse_id) != target_text:
                 return ''
             position = sequence.index(verse_id)
             neighbors = []
@@ -541,7 +583,7 @@ def canonical_neighbor_context(collection: str, verse_id: str, target_text: str,
                 if index == position:
                     continue
                 key = sequence[index]
-                text = data[key]['devanagari']
+                text = canonical_text(key)
                 if not isinstance(text, str):
                     return ''
                 relation = 'Before target' if index < position else 'After target'
@@ -731,21 +773,21 @@ Grounding and language requirements:
         for line in lines:
             # Models may format language labels in Markdown bold.
             line = re.sub(r'^\s*\*\*([^*\n]+:)\*\*\s*', r'\1 ', line)
+            line = re.sub(r'^\s*\*\*([^*\n]+)\*\*\s*:\s*', r'\1: ', line)
             line_stripped = line.strip()
             if not line_stripped:
                 continue
             # Decorative rules and code fences are formatting, not analysis.
-            if re.fullmatch(r'(?:[-*_]\s*){3,}|`{3,}(?:[\w-]+)?', line_stripped):
+            if re.fullmatch(r'(?:[-*_]\s*){3,}|`{3,}[^`]*|~{3,}.*', line_stripped):
                 continue
 
-            section = content_section_header(line_stripped)
-            if section:
-                current_section = section
-                current_lang = None
-                heading_language = re.search(r'(?:\(|[—–-]\s*)(English|Hindi|हिंदी)\)?\s*:?\s*\**$', line_stripped, re.IGNORECASE)
-                if heading_language:
-                    current_lang = 'en' if heading_language[1].lower() == 'english' else 'hi'
-                continue
+            heading = _parse_content_section_header(line_stripped)
+            if heading:
+                current_section, current_lang, inline_text = heading
+                if not inline_text:
+                    continue
+                label = 'English' if current_lang == 'en' else 'Hindi'
+                line = line_stripped = f'{label}: {inline_text}'
             # Language indicators
             if line_stripped.startswith("English:"):
                 current_lang = "en"
@@ -782,6 +824,9 @@ Grounding and language requirements:
                 text = line.split(":", 1)[1].strip() if ":" in line else ""
                 result["practical_application"]["when_to_use"]["hi"] = text
             # Content lines
+            elif current_section == "title" and current_lang in {"en", "hi"}:
+                key = f'title_{current_lang}'
+                result[key] += (' ' if result[key] else '') + line_stripped
             elif current_section == "transliteration" and line_stripped and not any(x in line.upper() for x in ["TRANSLITERATION", "2."]):
                 part = line_stripped.strip('*` ')
                 result["transliteration"] += (' ' if result['transliteration'] else '') + part
@@ -873,6 +918,9 @@ Grounding and language requirements:
         result["interpretive_meaning"]["hi"] = result["interpretive_meaning"]["hi"].strip()
         result["story"]["en"] = result["story"]["en"].strip()
         result["story"]["hi"] = result["story"]["hi"].strip()
+
+        if not any(_has_generated_text(value) for key, value in result.items() if key != 'devanagari'):
+            raise ValueError('Text provider returned no parsed verse content; retry with complete section answers')
 
         # Set translation.en for backward compatibility (use literal or interpretive)
         result["translation"]["en"] = result["literal_translation"]["en"] or result["interpretive_meaning"]["en"]

@@ -300,3 +300,35 @@ def test_request_options_do_not_expose_mutable_config(monkeypatch):
     options = config.request_options
     options['extra_body']['chat_template_kwargs']['enable_thinking'] = True
     assert config.extra_body['chat_template_kwargs']['enable_thinking'] is False
+
+
+@pytest.mark.parametrize('extra', ['{"option":1e999}', '{"nested":{"option":-1e999}}'])
+def test_overflowed_json_numbers_are_rejected_during_preflight(monkeypatch, tmp_path, extra):
+    configure_nvidia(monkeypatch)
+    create_project(tmp_path)
+    monkeypatch.setenv('VERSE_TEXT_EXTRA_BODY', extra)
+    ok, errors = generate.validate_generation_requirements('test', 'chaupai-01', False, False, True, False, tmp_path)
+    assert not ok
+    assert any('VERSE_TEXT_EXTRA_BODY' in error for error in errors)
+
+
+def test_conflicting_completion_budget_is_rejected_during_preflight(monkeypatch, tmp_path):
+    configure_nvidia(monkeypatch)
+    create_project(tmp_path)
+    monkeypatch.setenv('VERSE_TEXT_MAX_TOKENS', '8192')
+    monkeypatch.setenv('VERSE_TEXT_EXTRA_BODY', '{"max_completion_tokens":1024}')
+    ok, errors = generate.validate_generation_requirements('test', 'chaupai-01', False, False, True, False, tmp_path)
+    assert not ok
+    assert any('max_completion_tokens' in error for error in errors)
+
+
+def test_completion_budget_alone_is_forwarded_to_content_and_scene_requests(monkeypatch):
+    configure_nvidia(monkeypatch)
+    monkeypatch.setenv('VERSE_TEXT_EXTRA_BODY', '{"max_completion_tokens":8192}')
+    _, create = fake_openai(monkeypatch)
+    generate.generate_verse_content('जय राम॥', 'test')
+    assert 'max_tokens' not in create.call_args.kwargs
+    assert create.call_args.kwargs['extra_body'] == {'max_completion_tokens': 8192}
+    generate.generate_scene_description('जय राम॥', 'chaupai-01', 'test')
+    assert 'max_tokens' not in create.call_args.kwargs
+    assert create.call_args.kwargs['extra_body'] == {'max_completion_tokens': 8192}

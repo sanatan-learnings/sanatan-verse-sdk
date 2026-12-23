@@ -57,8 +57,12 @@ explicitly requests a non-streaming final answer. Invalid budgets/JSON fail
 preflight; extra body fields cannot override the selected model, messages,
 streaming mode, temperature, token limit, or client credentials. Providers may
 reject unsupported extra fields, so do not reuse a model's controls blindly.
+Extra-body numbers must be finite, including values nested inside provider options.
+If a provider requires `max_completion_tokens`, put it in `VERSE_TEXT_EXTRA_BODY`
+and leave `VERSE_TEXT_MAX_TOKENS` unset; configuring both budgets is rejected.
 
-The SDK rejects empty final answers and token-truncated responses before
+The SDK rejects empty final answers, parsed responses with no generated content,
+and token-truncated responses before
 returning successful content. Increase the token limit or reduce the provider's
 reasoning budget before retrying a truncated response. A token limit does not
 bound server queue time or request duration.
