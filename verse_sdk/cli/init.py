@@ -44,6 +44,9 @@ ELEVENLABS_API_KEY=your_elevenlabs_key_here
 # VERSE_TEXT_BASE_URL=https://integrate.api.nvidia.com/v1
 # VERSE_TEXT_MODEL=your-nvidia-model-id
 # VERSE_TEXT_API_KEY_ENV=NVIDIA_API_KEY
+# Optional model-specific generation controls (verify provider/model support):
+# VERSE_TEXT_MAX_TOKENS=8192
+# VERSE_TEXT_EXTRA_BODY='{"chat_template_kwargs":{"enable_thinking":false}}'
 # These settings apply to verse/scene text, not images, audio, or embeddings.
 # https://elevenlabs.io/app/voice-library (premade = free tier)
 ELEVENLABS_VOICE_ID=EXAVITQu4vr4xnSDxMaL

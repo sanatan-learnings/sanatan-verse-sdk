@@ -31,6 +31,8 @@ Additionally, you can regenerate AI content (transliteration, meaning, translati
 | `VERSE_TEXT_BASE_URL` | `OPENAI_BASE_URL`, or `https://api.openai.com/v1` | Base URL including `/v1`; the client appends `/chat/completions` |
 | `VERSE_TEXT_MODEL` | `gpt-4` | Exact model ID offered by that endpoint |
 | `VERSE_TEXT_API_KEY_ENV` | `OPENAI_API_KEY` | Name of the environment variable containing the selected provider's key |
+| `VERSE_TEXT_MAX_TOKENS` | Provider default | Optional positive limit on generated tokens; some providers include reasoning in this budget |
+| `VERSE_TEXT_EXTRA_BODY` | `{}` | Optional JSON object of provider-specific request fields |
 
 For NVIDIA Build, put this in `.env` (never commit the real key):
 
@@ -40,6 +42,43 @@ VERSE_TEXT_BASE_URL=https://integrate.api.nvidia.com/v1
 VERSE_TEXT_MODEL=your-nvidia-model-id
 VERSE_TEXT_API_KEY_ENV=NVIDIA_API_KEY
 ```
+
+For models that expose thinking controls, configure the exact fields documented
+by that provider/model. For example, NVIDIA Build's Qwen4 endpoint supports:
+
+```dotenv
+VERSE_TEXT_MODEL=qwen/qwen4-35b-a3b
+VERSE_TEXT_MAX_TOKENS=8192
+VERSE_TEXT_EXTRA_BODY='{"chat_template_kwargs":{"enable_thinking":false}}'
+```
+
+These settings apply to both verse analysis and scene descriptions. The client
+explicitly requests a non-streaming final answer. Invalid budgets/JSON fail
+preflight; extra body fields cannot override the selected model, messages,
+streaming mode, temperature, token limit, or client credentials. Providers may
+reject unsupported extra fields, so do not reuse a model's controls blindly.
+Extra-body numbers must be finite, including values nested inside provider options.
+If a provider requires `max_completion_tokens`, put it in `VERSE_TEXT_EXTRA_BODY`
+and leave `VERSE_TEXT_MAX_TOKENS` unset; configuring both budgets is rejected.
+
+The SDK rejects empty final answers, parsed responses with no generated content,
+and token-truncated responses before
+returning successful content. Increase the token limit or reduce the provider's
+reasoning budget before retrying a truncated response. A token limit does not
+bound server queue time or request duration.
+
+Verse analysis uses up to two canonical entries before and after the target as
+read-only context when `_meta.sequence` is available and the target text matches
+the canonical entry. Only the target is translated. The prompt asks the model
+to ground factual narrative claims in those passages and keep interpretation
+separate; this does not replace editorial review of translations or claims.
+
+The response parser recognizes section headings at line boundaries, handles
+Markdown language labels, and resets language state between sections. Ordinary
+sentences containing words such as "story" or "literal translation" remain in
+their current language field rather than being mistaken for headings.
+Decorative divider lines and code fences are ignored, and wrapped transliteration
+lines are joined so a trailing Markdown rule cannot replace the transliteration.
 
 Then generate text only:
 
