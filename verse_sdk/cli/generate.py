@@ -32,7 +32,9 @@ Usage:
     verse-generate --collection sundar-kaand --verse 5 --image --embeddings
 
 Requirements:
-    - OPENAI_API_KEY environment variable (for content generation, image generation, and embeddings)
+    - Text API key selected by VERSE_TEXT_API_KEY_ENV (default: OPENAI_API_KEY)
+    - VERSE_TEXT_BASE_URL and VERSE_TEXT_MODEL for alternative text backends
+    - OPENAI_API_KEY environment variable (for image generation and embeddings)
     - ELEVENLABS_API_KEY environment variable (for audio generation)
 """
 
@@ -48,6 +50,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import yaml
+
+from verse_sdk.utils.text_generation_config import get_text_generation_config
 
 try:
     from dotenv import load_dotenv
@@ -530,18 +534,18 @@ def generate_verse_content(devanagari_text: str, collection: str, verse_id: str 
         }
         return mock_result, 0.0
 
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
+    try:
+        text_config = get_text_generation_config()
+    except ValueError as error:
         raise UserFriendlyError(
-            "OPENAI_API_KEY environment variable not set",
+            str(error),
             [
-                "Set the OPENAI_API_KEY environment variable with your OpenAI API key",
-                "Get an API key from: https://platform.openai.com/api-keys",
-                "Add to your .env file: OPENAI_API_KEY=sk-..."
+                "Set the selected text API key in your environment or .env file",
+                "Configure VERSE_TEXT_BASE_URL, VERSE_TEXT_MODEL, and VERSE_TEXT_API_KEY_ENV for another provider"
             ]
-        )
+        ) from error
 
-    client = OpenAI(api_key=api_key)
+    client = OpenAI(api_key=text_config.api_key, base_url=text_config.base_url)
 
     prompt = f"""You are an expert in Sanskrit/Hindi spiritual texts. Given this verse from {collection}:
 
@@ -606,7 +610,7 @@ Format your response exactly as above with clear section headers."""
         if _is_verbose():
             print("  → Generating AI content from canonical text...", file=sys.stderr)
         response = client.chat.completions.create(
-            model="gpt-4",
+            model=text_config.model,
             messages=[
                 {"role": "system", "content": "You are an expert in Sanskrit and Hindi spiritual texts, providing accurate transliterations, translations, and meaningful interpretations."},
                 {"role": "user", "content": prompt}
@@ -618,7 +622,9 @@ Format your response exactly as above with clear section headers."""
 
         # Track cost
         cost = 0.0
-        if cost_tracker and hasattr(response, 'usage'):
+        if cost_tracker and not text_config.uses_legacy_gpt4_pricing:
+            _log_info("  • Text generation cost is not estimated for this endpoint/model; reported costs exclude this request.")
+        if cost_tracker and text_config.uses_legacy_gpt4_pricing and getattr(response, 'usage', None):
             cost = cost_tracker.track_gpt4(
                 'content_generation',
                 response.usage.prompt_tokens,
@@ -821,7 +827,7 @@ Format your response exactly as above with clear section headers."""
         raise UserFriendlyError(
             f"Failed to generate verse content: {str(e)}",
             [
-                "Check your OPENAI_API_KEY is valid and has available credits",
+                f"Check the credential in {text_config.api_key_env} and access to model {text_config.model}",
                 "Verify the Devanagari text is properly formatted",
                 "Try again in a few moments if this is a temporary API issue",
                 "Use --debug flag to see full error details"
@@ -1545,9 +1551,17 @@ def validate_generation_requirements(
         errors.append(f"Data file not found: data/verses/{collection}.yaml")
 
     # 3. Check API keys
-    if generate_image or regenerate_content or update_embeddings:
+    # Missing verse files also require text generation, even in media-only mode.
+    verse_file = project_dir / "_verses" / collection / f"{verse_id}.md"
+    if regenerate_content or generate_image or not verse_file.exists():
+        try:
+            get_text_generation_config()
+        except ValueError as error:
+            errors.append(str(error))
+
+    if generate_image or update_embeddings:
         if not os.getenv("OPENAI_API_KEY"):
-            errors.append("OPENAI_API_KEY not set (required for image/content/embeddings)")
+            errors.append("OPENAI_API_KEY not set (required for image/embeddings)")
 
     if generate_audio:
         if not os.getenv("ELEVENLABS_API_KEY"):
@@ -1906,7 +1920,7 @@ def get_scene_description(collection: str, verse_id: str, project_dir: Path = Pa
 
 def generate_scene_description(devanagari_text: str, verse_id: str, collection: str) -> str:
     """
-    Generate scene description from Devanagari text using GPT-4.
+    Generate scene description using the configured text endpoint/model.
 
     Args:
         devanagari_text: The canonical Devanagari verse text
@@ -1916,12 +1930,12 @@ def generate_scene_description(devanagari_text: str, verse_id: str, collection: 
     Returns:
         Scene description text
     """
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
-        print("Error: OPENAI_API_KEY environment variable not set", file=sys.stderr)
-        sys.exit(1)
+    try:
+        text_config = get_text_generation_config()
+    except ValueError as error:
+        raise UserFriendlyError(str(error)) from error
 
-    client = OpenAI(api_key=api_key)
+    client = OpenAI(api_key=text_config.api_key, base_url=text_config.base_url)
 
     prompt = f"""You are an expert in Sanskrit/Hindi spiritual texts and visual storytelling. Given this verse from {collection}:
 
@@ -1939,7 +1953,7 @@ Provide ONLY the scene description, no additional text."""
 
     try:
         response = client.chat.completions.create(
-            model="gpt-4",
+            model=text_config.model,
             messages=[
                 {"role": "system", "content": "You are an expert in spiritual texts and visual storytelling, creating vivid scene descriptions for image generation."},
                 {"role": "user", "content": prompt}
@@ -2662,7 +2676,10 @@ Note:
   - Theme defaults to "modern-minimalist" (use --theme to change)
 
 Environment Variables:
-  OPENAI_API_KEY      - Required for image generation and embeddings
+  OPENAI_API_KEY      - Default text key; required for image generation and embeddings
+  VERSE_TEXT_BASE_URL - Optional OpenAI-compatible text endpoint (including /v1)
+  VERSE_TEXT_MODEL    - Optional text model ID (default: gpt-4)
+  VERSE_TEXT_API_KEY_ENV - Text key variable name (default: OPENAI_API_KEY)
   ELEVENLABS_API_KEY  - Required for audio generation
 
 ✅ Success Criteria Checklist:

@@ -39,6 +39,12 @@ ENV_EXAMPLE_CONTENT = """# Copy to .env and add your keys
 OPENAI_API_KEY=sk-your_openai_key_here
 # https://elevenlabs.io/app/settings/api-keys
 ELEVENLABS_API_KEY=your_elevenlabs_key_here
+# Optional: verse-generate text backend (defaults to OpenAI / gpt-4).
+# NVIDIA_API_KEY=
+# VERSE_TEXT_BASE_URL=https://integrate.api.nvidia.com/v1
+# VERSE_TEXT_MODEL=your-nvidia-model-id
+# VERSE_TEXT_API_KEY_ENV=NVIDIA_API_KEY
+# These settings apply to verse/scene text, not images, audio, or embeddings.
 # https://elevenlabs.io/app/voice-library (premade = free tier)
 ELEVENLABS_VOICE_ID=EXAVITQu4vr4xnSDxMaL
 # https://huggingface.co/settings/tokens

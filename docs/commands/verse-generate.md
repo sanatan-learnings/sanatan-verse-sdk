@@ -22,6 +22,41 @@ Embeddings are **not** updated by default. Use `--embeddings` to opt-in, or run 
 
 Additionally, you can regenerate AI content (transliteration, meaning, translation, story) from the canonical source using `--regenerate-content`.
 
+## Text generation backend
+
+`verse-generate` supports OpenAI-compatible Chat Completions endpoints for verse analysis and scene descriptions. Configure these environment variables directly or in the project's `.env` file:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VERSE_TEXT_BASE_URL` | `OPENAI_BASE_URL`, or `https://api.openai.com/v1` | Base URL including `/v1`; the client appends `/chat/completions` |
+| `VERSE_TEXT_MODEL` | `gpt-4` | Exact model ID offered by that endpoint |
+| `VERSE_TEXT_API_KEY_ENV` | `OPENAI_API_KEY` | Name of the environment variable containing the selected provider's key |
+
+For NVIDIA Build, put this in `.env` (never commit the real key):
+
+```dotenv
+NVIDIA_API_KEY=your-nvidia-key
+VERSE_TEXT_BASE_URL=https://integrate.api.nvidia.com/v1
+VERSE_TEXT_MODEL=your-nvidia-model-id
+VERSE_TEXT_API_KEY_ENV=NVIDIA_API_KEY
+```
+
+Then generate text only:
+
+```bash
+verse-generate --collection sundar-kaand --next --regenerate-content
+# Or a range of canonical sequence positions:
+verse-generate --collection sundar-kaand --verse 36-45 --regenerate-content
+```
+
+Despite its name, `--regenerate-content` also creates missing pages from canonical text. For existing pages it replaces generated content. A range includes existing pages, so review the selected positions before rerunning a batch.
+
+Use `--regenerate-content` alone to omit image, audio, scene-description, and embedding generation. The text-only path needs only the selected text credential; it does not require `OPENAI_API_KEY` when another key variable is selected. Missing pages require text credentials even in media-only mode because their initial content must be generated.
+
+These scoped settings do not reconfigure image, audio, embedding, or other CLI clients. Image/embedding generation still requires its existing credentials. Prefer `VERSE_TEXT_BASE_URL` over changing the global `OPENAI_BASE_URL` when keeping those clients on OpenAI.
+
+The provider/model must accept the request's messages and temperature parameters and return the requested analysis format. Model-specific output quality and format adherence need evaluation before bulk generation. The existing GPT-4 cost estimate is used only for `gpt-4` at the standard OpenAI endpoint; other text requests report that their costs are not estimated.
+
 **Batch Processing**: Use range syntax `--verse M-N` (e.g., `1-10`) to generate multiple verses in one command.
 
 **Site display**: Projects initialized with `verse-init` ship `_layouts/verse.html` that renders the YAML frontmatter produced here (`devanagari`, `transliteration`, `word_meanings`, `literal_translation`, `interpretive_meaning`, `story`, `practical_application`, etc.). See `docs/commands/verse-init.md` § `_layouts/verse.html`.
@@ -260,7 +295,7 @@ verse-generate --collection hanuman-chalisa --verse 15 --audio
 - **For --image**: `OPENAI_API_KEY` + theme config in `data/themes/<collection-key>/<theme-name>.yml`
   - Scene descriptions are automatically generated in `data/scenes/<collection-key>.md` if they don't exist
 - **For --audio**: `ELEVENLABS_API_KEY` + verse file with `devanagari:` field
-- **For --regenerate-content**: `OPENAI_API_KEY` + canonical text in `data/verses/<collection>.yaml`
+- **For --regenerate-content**: the selected text API key (`OPENAI_API_KEY` by default; see [backend settings](#text-generation-backend)) + canonical text in `data/verses/<collection>.yaml` or `.yml`
 - **For --update-embeddings**: `OPENAI_API_KEY` for generating vector embeddings
 - Collection must be enabled in `_data/collections.yml`
 
