@@ -53,6 +53,8 @@ Despite its name, `--regenerate-content` also creates missing pages from canonic
 
 Use `--regenerate-content` alone to omit image, audio, scene-description, and embedding generation. The text-only path needs only the selected text credential; it does not require `OPENAI_API_KEY` when another key variable is selected. Missing pages require text credentials even in media-only mode because their initial content must be generated.
 
+For an existing page, image generation needs text credentials only when its scene will be generated: always with `--auto-generate-scene`, or when missing with `--prefer-existing-scene` (the default). Reusing a curated scene does not require the selected text key. `--require-scene` fails preflight if the scene is absent instead of attempting text generation.
+
 These scoped settings do not reconfigure image, audio, embedding, or other CLI clients. Image/embedding generation still requires its existing credentials. Prefer `VERSE_TEXT_BASE_URL` over changing the global `OPENAI_BASE_URL` when keeping those clients on OpenAI.
 
 The provider/model must accept the request's messages and temperature parameters and return the requested analysis format. Model-specific output quality and format adherence need evaluation before bulk generation. The existing GPT-4 cost estimate is used only for `gpt-4` at the standard OpenAI endpoint; other text requests report that their costs are not estimated.

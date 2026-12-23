@@ -27,9 +27,22 @@ def get_text_generation_config() -> TextGenerationConfig:
                 or 'https://api.openai.com/v1').strip()
     model = os.getenv('VERSE_TEXT_MODEL', 'gpt-4').strip()
     api_key_env = os.getenv('VERSE_TEXT_API_KEY_ENV', 'OPENAI_API_KEY').strip()
-    parsed = urlsplit(base_url)
-    if parsed.scheme not in {'http', 'https'} or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise ValueError('Text base URL must be an absolute HTTP(S) URL without credentials, query, or fragment')
+    url_error = ('Text base URL must be an absolute HTTP(S) URL with a hostname and valid port, '
+                 'without credentials, query, or fragment')
+    try:
+        parsed = urlsplit(base_url)
+        # Accessing .port validates both syntax and range; netloc alone can
+        # contain just a port (https://:443/v1) without a hostname.
+        port = parsed.port
+        if (parsed.scheme not in {'http', 'https'} or not parsed.hostname
+                or any(character.isspace() for character in base_url)
+                or (port is not None and port == 0)
+                or parsed.username or parsed.password or parsed.query or parsed.fragment):
+            raise ValueError(url_error)
+    except ValueError:
+        # urlsplit errors may include URL fragments. Keep diagnostics generic
+        # so a mistakenly embedded credential is not echoed.
+        raise ValueError(url_error) from None
     if not model:
         raise ValueError('VERSE_TEXT_MODEL must not be empty')
     if not api_key_env or not api_key_env.isidentifier():

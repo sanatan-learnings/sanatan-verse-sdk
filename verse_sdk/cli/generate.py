@@ -622,7 +622,7 @@ Format your response exactly as above with clear section headers."""
 
         # Track cost
         cost = 0.0
-        if cost_tracker and not text_config.uses_legacy_gpt4_pricing:
+        if not text_config.uses_legacy_gpt4_pricing:
             _log_info("  • Text generation cost is not estimated for this endpoint/model; reported costs exclude this request.")
         if cost_tracker and text_config.uses_legacy_gpt4_pricing and getattr(response, 'usage', None):
             cost = cost_tracker.track_gpt4(
@@ -1487,7 +1487,8 @@ def validate_generation_requirements(
     generate_audio: bool,
     regenerate_content: bool,
     update_embeddings: bool,
-    project_dir: Path = Path.cwd()
+    project_dir: Path = Path.cwd(),
+    scene_mode: str = "prefer-existing"
 ) -> tuple[bool, list[str]]:
     """
     Validate all requirements before starting generation.
@@ -1500,6 +1501,7 @@ def validate_generation_requirements(
         regenerate_content: Whether content regeneration is requested
         update_embeddings: Whether embeddings update is requested
         project_dir: Project directory
+        scene_mode: Whether existing scenes are required, preferred, or regenerated
 
     Returns:
         Tuple of (is_valid, error_messages)
@@ -1553,7 +1555,12 @@ def validate_generation_requirements(
     # 3. Check API keys
     # Missing verse files also require text generation, even in media-only mode.
     verse_file = project_dir / "_verses" / collection / f"{verse_id}.md"
-    if regenerate_content or generate_image or not verse_file.exists():
+    scene_missing = (generate_image and verse_in_data
+                     and not validate_scene_description_exists(collection, verse_id, project_dir))
+    generate_scene_text = generate_image and (
+        scene_mode == "auto-generate" or (scene_mode == "prefer-existing" and scene_missing)
+    )
+    if regenerate_content or generate_scene_text or not verse_file.exists():
         try:
             get_text_generation_config()
         except ValueError as error:
@@ -1567,10 +1574,11 @@ def validate_generation_requirements(
         if not os.getenv("ELEVENLABS_API_KEY"):
             errors.append("ELEVENLABS_API_KEY not set (required for audio)")
 
-    # 4. Check scene description exists (warning only, not fatal)
-    if generate_image and verse_in_data:
-        if not validate_scene_description_exists(collection, verse_id, project_dir):
-            # This is just a warning - we can generate it
+    # 4. Match the scene mode used by ensure_scene_description_exists.
+    if scene_missing:
+        if scene_mode == "require":
+            errors.append(f"Scene description required but not found for {verse_id}")
+        else:
             print(f"  ⚠ Warning: Scene description not found for {verse_id} (will be generated)")
 
     # 5. Check verses directory exists
@@ -1962,6 +1970,8 @@ Provide ONLY the scene description, no additional text."""
         )
 
         scene_description = response.choices[0].message.content.strip()
+        if not text_config.uses_legacy_gpt4_pricing:
+            _log_info("  • Scene text generation cost is not estimated for this endpoint/model; reported costs exclude this request.")
         return scene_description
 
     except Exception as e:
@@ -3208,7 +3218,8 @@ Environment Variables:
             generate_audio_flag,
             regenerate_content_flag,
             update_embeddings_flag,
-            Path.cwd()
+            Path.cwd(),
+            scene_mode=args.scene_mode
         )
 
         if not is_valid:
