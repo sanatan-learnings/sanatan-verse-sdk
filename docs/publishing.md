@@ -362,6 +362,16 @@ For subsequent releases, the **recommended path** is:
 4. Commit and push to `main`
 5. Create a GitHub Release (tag `vX.Y.Z`) – CI will build and upload to PyPI
 
+The publisher uses Python 3.11. If a release job fails before uploading, fix the
+workflow on `main`, then retry publication from the existing release tag:
+
+```bash
+gh workflow run publish.yml --ref main -f tag=vX.Y.Z
+```
+
+The manual run checks out that tag, not `main`, so the package is built from the
+original release source. There is no need to move the tag or recreate the release.
+
 If you need a **manual/local** publish (e.g. hotfix, testing), you can still:
 
 ```bash
