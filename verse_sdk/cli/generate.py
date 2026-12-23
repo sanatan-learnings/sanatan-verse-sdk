@@ -497,6 +497,61 @@ def normalize_transliteration_markers(transliteration: str, devanagari_text: str
     return f"{transliteration.strip()} {devanagari_marker}".strip()
 
 
+def content_section_header(line: str) -> Optional[str]:
+    """Recognize section headings, never keywords embedded in translations."""
+    sections = [
+        ('VERSE TITLE', 'title'), ('TRANSLITERATION', 'transliteration'),
+        ('PHONETIC NOTES', 'phonetic_notes'), ('WORD-BY-WORD MEANINGS', 'word_meanings'),
+        ('WORD-BY-WORD BREAKDOWN', 'meaning'), ('LITERAL TRANSLATION', 'literal_translation'),
+        ('INTERPRETIVE MEANING', 'interpretive_meaning'), ('STORY & CONTEXT', 'story'),
+        ('PRACTICAL APPLICATION', 'practical_application'),
+    ]
+    heading = line.replace('**', '').strip().strip('*# ').strip()
+    for number, (label, section) in enumerate(sections, 1):
+        if heading == f'{number}.':
+            return section
+        # Keep legacy STORY headings as an alias for STORY & CONTEXT.
+        labels = '(?:STORY & CONTEXT|STORY)' if section == 'story' else re.escape(label)
+        pattern = rf'(?:{number}\.\s*)?{labels}(?:\s*\([^)]*\))?\s*:?(?:\s*[—–-]\s*.*)?'
+        if re.fullmatch(pattern, heading, re.IGNORECASE):
+            return section
+    return None
+
+
+def canonical_neighbor_context(collection: str, verse_id: str, target_text: str,
+                               project_dir: Optional[Path] = None) -> str:
+    """Read at most two neighboring verses per side from the same canonical file."""
+    if not verse_id:
+        return ''
+    root = project_dir if project_dir is not None else Path.cwd()
+    for extension in ('yaml', 'yml'):
+        path = root / 'data' / 'verses' / f'{collection}.{extension}'
+        if not path.exists():
+            continue
+        try:
+            data = yaml.safe_load(path.read_text(encoding='utf-8'))
+            sequence = data['_meta']['sequence']
+            if not isinstance(sequence, list):
+                return ''
+            if data[verse_id]['devanagari'] != target_text:
+                return ''
+            position = sequence.index(verse_id)
+            neighbors = []
+            for index in range(max(0, position - 2), min(len(sequence), position + 3)):
+                if index == position:
+                    continue
+                key = sequence[index]
+                text = data[key]['devanagari']
+                if not isinstance(text, str):
+                    return ''
+                relation = 'Before target' if index < position else 'After target'
+                neighbors.append(f'{relation} ({key}):\n{text}')
+            return '\n\n'.join(neighbors)
+        except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError):
+            return ''
+    return ''
+
+
 def generate_verse_content(devanagari_text: str, collection: str, verse_id: str = None,
                           dry_run: bool = False, cost_tracker: CostTracker = None) -> Tuple[dict, float]:
     """
@@ -606,6 +661,19 @@ When to Use (Hindi): [कब उपयोग करें]
 
 Format your response exactly as above with clear section headers."""
 
+    neighbors = canonical_neighbor_context(collection, verse_id, devanagari_text)
+    prompt += """
+
+Grounding and language requirements:
+- Analyze and translate ONLY the target verse. Neighboring verses, when supplied below, are context only.
+- Base factual story/context claims only on the target and supplied canonical context. Do not invent named places, objects, speakers, chronology, or source citations. Omit details the supplied text does not establish.
+- Keep spiritual interpretation separate from literal translation and factual narrative context.
+- Ensure the transliteration covers every target word in order, with no substitutions, and agrees with the word-by-word entries.
+- Write every Hindi field in natural Hindi; do not mix in unrelated languages.
+"""
+    if neighbors:
+        prompt += '\nCanonical neighboring verses (context only):\n' + neighbors
+
     try:
         if _is_verbose():
             print("  → Generating AI content from canonical text...", file=sys.stderr)
@@ -615,10 +683,15 @@ Format your response exactly as above with clear section headers."""
                 {"role": "system", "content": "You are an expert in Sanskrit and Hindi spiritual texts, providing accurate transliterations, translations, and meaningful interpretations."},
                 {"role": "user", "content": prompt}
             ],
-            temperature=0.3  # Lower temperature for more consistent, accurate results
+            temperature=0.3,  # Lower temperature for more consistent, accurate results
+            **text_config.request_options
         )
 
+        if getattr(response.choices[0], 'finish_reason', None) == 'length':
+            raise ValueError('Text response was truncated; increase VERSE_TEXT_MAX_TOKENS or reduce the provider reasoning budget before retrying')
         content = response.choices[0].message.content
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError('Text provider returned no final answer; check the output limit and provider reasoning settings')
 
         # Track cost
         cost = 0.0
@@ -656,31 +729,25 @@ Format your response exactly as above with clear section headers."""
         current_lang = None
 
         for line in lines:
+            # Models may format language labels in Markdown bold.
+            line = re.sub(r'^\s*\*\*([^*\n]+:)\*\*\s*', r'\1 ', line)
             line_stripped = line.strip()
             if not line_stripped:
                 continue
+            # Decorative rules and code fences are formatting, not analysis.
+            if re.fullmatch(r'(?:[-*_]\s*){3,}|`{3,}(?:[\w-]+)?', line_stripped):
+                continue
 
-            # Section headers
-            if "VERSE TITLE" in line.upper() or line.strip() == "1.":
-                current_section = "title"
-            elif "TRANSLITERATION" in line.upper() or line.strip() == "2.":
-                current_section = "transliteration"
-            elif "PHONETIC NOTES" in line.upper() or line.strip() == "3.":
-                current_section = "phonetic_notes"
-            elif "WORD-BY-WORD MEANINGS" in line.upper() or line.strip() == "4.":
-                current_section = "word_meanings"
-            elif "WORD-BY-WORD BREAKDOWN" in line.upper() or line.strip() == "5.":
-                current_section = "meaning"
-            elif "LITERAL TRANSLATION" in line.upper() or line.strip() == "6.":
-                current_section = "literal_translation"
-            elif "INTERPRETIVE MEANING" in line.upper() or line.strip() == "7.":
-                current_section = "interpretive_meaning"
-            elif "STORY" in line.upper() or line.strip() == "8.":
-                current_section = "story"
-            elif "PRACTICAL APPLICATION" in line.upper() or line.strip() == "9.":
-                current_section = "practical_application"
+            section = content_section_header(line_stripped)
+            if section:
+                current_section = section
+                current_lang = None
+                heading_language = re.search(r'(?:\(|[—–-]\s*)(English|Hindi|हिंदी)\)?\s*:?\s*\**$', line_stripped, re.IGNORECASE)
+                if heading_language:
+                    current_lang = 'en' if heading_language[1].lower() == 'english' else 'hi'
+                continue
             # Language indicators
-            elif line_stripped.startswith("English:"):
+            if line_stripped.startswith("English:"):
                 current_lang = "en"
                 text = line_stripped[8:].strip()
                 if current_section == "title" and text:
@@ -716,7 +783,8 @@ Format your response exactly as above with clear section headers."""
                 result["practical_application"]["when_to_use"]["hi"] = text
             # Content lines
             elif current_section == "transliteration" and line_stripped and not any(x in line.upper() for x in ["TRANSLITERATION", "2."]):
-                result["transliteration"] = line_stripped
+                part = line_stripped.strip('*` ')
+                result["transliteration"] += (' ' if result['transliteration'] else '') + part
             elif current_section == "phonetic_notes" and line_stripped and "PHONETIC:" in line_stripped:
                 # Parse phonetic note entry: PHONETIC: word | PRONUNCIATION: syllables | EMPHASIS: which
                 try:
@@ -811,6 +879,7 @@ Format your response exactly as above with clear section headers."""
 
         # Normalize transliteration markers (ensure Devanagari markers are consistent)
         if result["transliteration"]:
+            result["transliteration"] = result["transliteration"].strip('*` ')
             result["transliteration"] = normalize_transliteration_markers(
                 result["transliteration"],
                 devanagari_text
@@ -1966,10 +2035,16 @@ Provide ONLY the scene description, no additional text."""
                 {"role": "system", "content": "You are an expert in spiritual texts and visual storytelling, creating vivid scene descriptions for image generation."},
                 {"role": "user", "content": prompt}
             ],
-            temperature=0.7  # Slightly higher for creative descriptions
+            temperature=0.7,  # Slightly higher for creative descriptions
+            **text_config.request_options
         )
 
-        scene_description = response.choices[0].message.content.strip()
+        if getattr(response.choices[0], 'finish_reason', None) == 'length':
+            raise ValueError('Scene response was truncated; increase VERSE_TEXT_MAX_TOKENS or reduce the provider reasoning budget')
+        scene_content = response.choices[0].message.content
+        if not isinstance(scene_content, str) or not scene_content.strip():
+            raise ValueError('Text provider returned no final scene description')
+        scene_description = scene_content.strip()
         if not text_config.uses_legacy_gpt4_pricing:
             _log_info("  • Scene text generation cost is not estimated for this endpoint/model; reported costs exclude this request.")
         return scene_description
@@ -2690,6 +2765,8 @@ Environment Variables:
   VERSE_TEXT_BASE_URL - Optional OpenAI-compatible text endpoint (including /v1)
   VERSE_TEXT_MODEL    - Optional text model ID (default: gpt-4)
   VERSE_TEXT_API_KEY_ENV - Text key variable name (default: OPENAI_API_KEY)
+  VERSE_TEXT_MAX_TOKENS - Optional positive generated-token limit for text requests
+  VERSE_TEXT_EXTRA_BODY - Optional JSON object of provider-specific text parameters
   ELEVENLABS_API_KEY  - Required for audio generation
 
 ✅ Success Criteria Checklist:
