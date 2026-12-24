@@ -52,6 +52,11 @@ from typing import Dict, List, Optional, Tuple
 import yaml
 
 from verse_sdk.utils.text_generation_config import get_text_generation_config
+from verse_sdk.utils.transliteration import (
+    collection_profile,
+    prompt_instructions,
+    validate_content,
+)
 
 try:
     from dotenv import load_dotenv
@@ -609,6 +614,15 @@ def generate_verse_content(devanagari_text: str, collection: str, verse_id: str 
     Returns:
         Tuple of (content_dict, cost)
     """
+    try:
+        profile = collection_profile(collection)
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        raise UserFriendlyError(
+            f"Invalid transliteration configuration: {error}",
+            ["Check transliteration_profile in _data/collections.yml"]
+        ) from error
+    reading_instructions = prompt_instructions(profile, verse_id)
+
     if dry_run:
         if _is_verbose():
             print("  → [DRY-RUN] Would generate AI content from canonical text...", file=sys.stderr)
@@ -655,7 +669,7 @@ Please provide complete verse analysis in the following format:
 English: [Title in English]
 Hindi: [शीर्षक हिंदी में]
 
-2. TRANSLITERATION (IAST format, single line, precisely matching the Devanagari):
+2. TRANSLITERATION ({reading_instructions}):
 IMPORTANT: If the Devanagari text includes verse markers (॥ digits ॥), preserve them EXACTLY as they appear.
 [Your transliteration here]
 
@@ -933,10 +947,20 @@ Grounding and language requirements:
                 devanagari_text
             )
 
+        try:
+            validate_content(result, devanagari_text, profile, verse_id)
+        except ValueError as error:
+            raise UserFriendlyError(
+                f"Generated content failed transliteration profile {profile}: {error}",
+                ["Review the reported reading field against the canonical text",
+                 "Correct the draft or retry generation; no automatic paid retry was made"]
+            ) from error
         if _is_verbose():
             print("  ✓ Generated complete verse content with titles, translations, story, and practical applications", file=sys.stderr)
         return result, cost
 
+    except UserFriendlyError:
+        raise
     except Exception as e:
         if DEBUG_MODE:
             import traceback

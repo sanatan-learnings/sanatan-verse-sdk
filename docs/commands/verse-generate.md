@@ -22,6 +22,48 @@ Embeddings are **not** updated by default. Use `--embeddings` to opt-in, or run 
 
 Additionally, you can regenerate AI content (transliteration, meaning, translation, story) from the canonical source using `--regenerate-content`.
 
+## Collection transliteration profiles
+
+Set the profile in the **consumer project's** `_data/collections.yml`:
+
+```yaml
+sundar-kaand:
+  enabled: true
+  transliteration_profile: reader-friendly-awadhi-v1
+```
+
+Omit the setting, or use `iast`, to preserve the existing IAST prompt and
+validation behavior. The opt-in profile applies only to the named collection;
+no provider, model, canonical text, other collection or existing file is changed.
+Unknown profiles and malformed configuration fail before an inference request.
+
+`reader-friendly-awadhi-v1` instructs generation to use these spellings in the
+full transliteration, every word-meaning `roman` and every `phonetic` reading:
+
+- च → `ch`, छ → `chh`, च्छ → `chchh`, ष → `ṣh`; retain ś for श.
+- चढि → `chaḍhi`, बिसेषी → `biseṣhī`, चहु → `chahu`.
+- Contextual nasal consonants: उतंग → `utaṅga`, लंका → `laṅkā`,
+  सुंदरायतना → `sundarāyatanā`. The dot on ṅ is above, not below.
+- Nasalized Awadhi vowels use vowel tildes (`nahī̃`, `chahũ`), not `ṃ`, `ṁ`,
+  or literal `~`. For Sanskrit entries identified by a `shloka-` verse ID,
+  unresolved anusvara remains `ṃ`.
+- Keep adjacent vowels separate: चउहट्ट → `cha-uhaṭṭa`, पइसार → `pa-isāra`.
+- Include all canonical words in both reading lists, including particles.
+
+After parsing, source-aware validation rejects checked spelling violations,
+missing/foreign word entries and empty readings before generated content is
+returned to the file writer. This applies to new verse generation and content
+regeneration. Violations raise a field-specific error; the SDK does not silently
+rewrite the model's draft or automatically make another paid request. Inspect
+and retry the failed generation after correcting its cause. Dry runs validate
+configuration but bypass checking their placeholder text.
+
+These checks cover च/छ order, ष counts, unresolved/malformed nasal notation,
+selected reference words and adjacent-vowel examples, and source-word coverage.
+They are not a complete transliteration engine: other consonants, vowel lengths,
+nasal placement, meter, Awadhi schwa deletion and translation accuracy still need
+editorial review. Keep consumer-side CI checks as a second publication gate.
+
 ## Text generation backend
 
 `verse-generate` supports OpenAI-compatible Chat Completions endpoints for verse analysis and scene descriptions. Configure these environment variables directly or in the project's `.env` file:
