@@ -1,20 +1,17 @@
-"""Opt-in collection spelling profiles for generated reading aids.
-
-Validation is deliberately conservative: reject an invalid draft, never repair
-linguistic content with global substitutions or modify canonical Devanagari.
-"""
+"""Standard transliteration selected by the consumer collection registry."""
 import re
 import unicodedata
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
 
 IAST = 'iast'
-AWADHI = 'reader-friendly-awadhi-v1'
+ISO15919 = 'iso15919'
 
 
-def collection_profile(collection, project_dir=None):
-    """Resolve the profile from the consumer project's collection registry."""
+def collection_scheme(collection, project_dir=None):
+    """Default to legacy IAST; ISO 15919 is an explicit collection choice."""
     path = Path(project_dir or Path.cwd()) / '_data' / 'collections.yml'
     if not path.exists():
         return IAST
@@ -24,85 +21,64 @@ def collection_profile(collection, project_dir=None):
     config = data.get(collection, {})
     if not isinstance(config, dict):
         raise ValueError(f'Collection {collection} must be a mapping')
-    profile = config.get('transliteration_profile', IAST)
-    if profile not in (IAST, AWADHI):
-        raise ValueError(f'Unsupported transliteration_profile for {collection}; '
-                         f'use {IAST} or {AWADHI}')
-    return profile
+    if 'transliteration_profile' in config:
+        raise ValueError('Custom transliteration_profile is unsupported; use transliteration_scheme')
+    scheme = config.get('transliteration_scheme', IAST)
+    if scheme not in (IAST, ISO15919):
+        raise ValueError(f'Unsupported transliteration_scheme for {collection}; use {IAST} or {ISO15919}')
+    return scheme
 
 
-def prompt_instructions(profile, verse_id=None):
-    if profile == IAST:
+def prompt_instructions(scheme):
+    if scheme == IAST:
         return 'IAST format, single line, precisely matching the Devanagari'
-    if profile != AWADHI:
-        raise ValueError('Unsupported transliteration profile')
-    nasal = ('For this Sanskrit shloka retain anusvara ṃ where not resolved '
-             'to a following consonant.' if (verse_id or '').startswith('shloka-')
-             else 'Use a tilde on the vowel for nasalized Awadhi vowels: '
-             'नहीं → nahī̃, चहुँ → chahũ. Do not use ṃ, ṁ or a literal ~ for these vowels.')
-    return f'''Reader-friendly Awadhi profile {AWADHI}, NOT strict IAST.
-Apply to TRANSLITERATION, every WORD ROMAN value and every PHONETIC PRONUNCIATION.
-Use च → ch, छ → chh (च्छ → chchh), ष → ṣh. Preserve ś for श.
-Examples: चढि → chaḍhi; बिसेषी → biseṣhī; चहु → chahu; कछु → kachhu.
-Resolve anusvara before consonants: ṅ before k/kh/g/gh (dot ABOVE n, not ṇ),
-ñ before ch/chh/j/jh, ṇ before ṭ/ṭh/ḍ/ḍh, n before t/th/d/dh, m before p/ph/b/bh.
-Examples: उतंग → utaṅga, लंका → laṅkā, सुंदरायतना → sundarāyatanā.
-{nasal}
-Keep separate vowels: चउहट्ट → cha-uhaṭṭa; पइसार → pa-isāra.
-Include EVERY source word in both word lists, including small particles.
-Preserve long vowels and retroflex marks; never change the Devanagari.
-Return the full verse transliteration on a single line'''
+    if scheme != ISO15919:
+        raise ValueError('Unsupported transliteration scheme')
+    return '''ISO 15919:2001, single line, precisely matching the Devanagari.
+The SDK derives the final TRANSLITERATION and WORD ROMAN values from canonical
+Devanagari using indic-transliteration's ISO scheme; these fields are not a
+phonetic transcription. Use c for च, ch for छ, ṣ for ष, ē for ए, ō for ओ,
+r̥ for ऋ, ṁ for anusvara and m̐ for candrabindu. Preserve written vowels;
+do not apply Hindi schwa deletion or replace anusvara with a class nasal.
+Keep PHONETIC PRONUNCIATION notes separate: they explain language-specific
+pronunciation, not letter-for-letter transliteration.
+Include every source word in both word lists, including small particles'''
+
+
+def iso15919(source):
+    """Use the established library's ISO scheme without custom mapping rules.
+
+    Library defaults retain written anusvara and use ē/ō for long e/o. NFC is
+    applied only for stable Unicode comparisons. Source whitespace is preserved.
+    """
+    from indic_transliteration import sanscript
+
+    result = sanscript.transliterate(source, sanscript.DEVANAGARI, sanscript.ISO)
+    if re.search(r'[\u0900-\u0963\u0971-\u097f]', result):
+        raise ValueError('ISO 15919 conversion left an unsupported Devanagari character')
+    return unicodedata.normalize('NFC', result)
 
 
 def _words(source):
-    # Dandas, digits and punctuation are not lexical words.
     return set(re.findall(r'[\u0900-\u0963\u0971-\u097f]+', source))
 
 
-def _check_spelling(source, roman, field, sanskrit):
-    if not isinstance(roman, str) or not roman.strip():
-        raise ValueError(f'{field}: missing Roman reading')
-    roman = unicodedata.normalize('NFC', roman).lower()
-    expected = ['chh' if c == 'छ' else 'ch' for c in re.findall('[चछ]', source)]
-    if re.findall('chh|ch', roman) != expected or re.search(r'c(?!h)', roman):
-        raise ValueError(f'{field}: use ch for च and chh for छ, matching source order')
-    if len(re.findall('ṣh', roman)) != source.count('ष') or re.search('ṣ(?!h)', roman):
-        raise ValueError(f'{field}: use ṣh for ष, matching the source')
-    if '~' in roman or 'ṁ' in roman:
-        raise ValueError(f'{field}: use vowel tildes, not ~ or ṁ')
-    if re.search(r'ṃ-?[kgcjṭḍtdpb]', roman):
-        raise ValueError(f'{field}: resolve anusvara to the following consonant nasal')
-    if not sanskrit and 'ṃ' in roman:
-        raise ValueError(f'{field}: use vowel tildes for nasalized Awadhi vowels')
-    # Check the reported examples wherever they occur, not just pilot verse IDs.
-    compact = roman.replace('-', '')
-    for word, reading in [('उतंग', 'utaṅga'), ('लंका', 'laṅkā'),
-                          ('चढि', 'chaḍhi'), ('बिसेषी', 'biseṣhī'), ('चहु', 'chahu')]:
-        if word in _words(source) and reading not in compact:
-            raise ValueError(f'{field}: {word} must read {reading}')
-    for word, reading in [('चउहट्ट', 'cha-uhaṭṭa'), ('पइसार', 'pa-isāra')]:
-        if word in _words(source) and reading not in roman:
-            # Syllable notes may add more separators.
-            if reading.replace('-', '') not in compact or not re.search(
-                    'a-u' if word == 'चउहट्ट' else 'a-i', roman):
-                raise ValueError(f'{field}: preserve separate vowels in {word}: {reading}')
+def apply_scheme(content, source, scheme):
+    """Derive ISO reading fields before writers receive a successful draft.
 
-
-def validate_content(content, source, profile, verse_id=None):
-    """Reject profile violations before generate_verse_content returns to writers.
-
-    IAST retains the existing SDK behavior. This checks selected spelling rules
-    and source-word coverage, not complete phonetic or translation correctness.
+    Canonical text, meanings and phonetic notes are never rewritten. Invalid
+    or incomplete source-word lists fail closed; no paid retry is performed.
+    IAST keeps the historical model-generated behavior unchanged.
     """
-    if profile == IAST:
-        return
-    if profile != AWADHI:
-        raise ValueError('Unsupported transliteration profile')
-    sanskrit = (verse_id or '').startswith('shloka-')
-    _check_spelling(source, content.get('transliteration'), 'transliteration', sanskrit)
+    if scheme == IAST:
+        return content
+    if scheme != ISO15919:
+        raise ValueError('Unsupported transliteration scheme')
+    result = deepcopy(content)
+    result['transliteration'] = ' '.join(iso15919(source).split())
     required = _words(source)
-    for name, key in [('word_meanings', 'roman'), ('phonetic_notes', 'phonetic')]:
-        entries = content.get(name)
+    for name in ('word_meanings', 'phonetic_notes'):
+        entries = result.get(name)
         if not isinstance(entries, list) or not entries:
             raise ValueError(f'{name}: missing source-word reading list')
         covered = set()
@@ -110,9 +86,13 @@ def validate_content(content, source, profile, verse_id=None):
             if not isinstance(item, dict) or not isinstance(item.get('word'), str):
                 raise ValueError(f'{name}.{i}: missing source word')
             words = _words(item['word'])
-            if not words or not words <= required:
+            if not words or not words <= required or item['word'] not in source:
                 raise ValueError(f'{name}.{i}: word is not in canonical source')
             covered.update(words)
-            _check_spelling(item['word'], item.get(key), f'{name}.{i}.{key}', sanskrit)
+            if name == 'word_meanings':
+                item['roman'] = iso15919(item['word'])
+            elif not isinstance(item.get('phonetic'), str) or not item['phonetic'].strip():
+                raise ValueError(f'{name}.{i}: missing pronunciation note')
         if covered != required:
             raise ValueError(f'{name}: missing source words: {", ".join(sorted(required - covered))}')
+    return result

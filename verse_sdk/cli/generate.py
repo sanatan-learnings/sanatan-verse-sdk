@@ -53,9 +53,9 @@ import yaml
 
 from verse_sdk.utils.text_generation_config import get_text_generation_config
 from verse_sdk.utils.transliteration import (
-    collection_profile,
+    apply_scheme,
+    collection_scheme,
     prompt_instructions,
-    validate_content,
 )
 
 try:
@@ -615,13 +615,13 @@ def generate_verse_content(devanagari_text: str, collection: str, verse_id: str 
         Tuple of (content_dict, cost)
     """
     try:
-        profile = collection_profile(collection)
+        scheme = collection_scheme(collection)
     except (ValueError, OSError, yaml.YAMLError) as error:
         raise UserFriendlyError(
             f"Invalid transliteration configuration: {error}",
-            ["Check transliteration_profile in _data/collections.yml"]
+            ["Check transliteration_scheme in _data/collections.yml"]
         ) from error
-    reading_instructions = prompt_instructions(profile, verse_id)
+    reading_instructions = prompt_instructions(scheme)
 
     if dry_run:
         if _is_verbose():
@@ -948,10 +948,10 @@ Grounding and language requirements:
             )
 
         try:
-            validate_content(result, devanagari_text, profile, verse_id)
+            result = apply_scheme(result, devanagari_text, scheme)
         except ValueError as error:
             raise UserFriendlyError(
-                f"Generated content failed transliteration profile {profile}: {error}",
+                f"Generated content failed transliteration scheme {scheme}: {error}",
                 ["Review the reported reading field against the canonical text",
                  "Correct the draft or retry generation; no automatic paid retry was made"]
             ) from error

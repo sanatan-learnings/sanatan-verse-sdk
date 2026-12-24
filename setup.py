@@ -37,6 +37,7 @@ setup(
         "Pillow>=10.0.0",
         "python-dotenv>=1.0.0",
         "PyYAML>=6.0.0",
+        "indic-transliteration==2.3.117",
         "sentence-transformers>=2.2.0",
         "torch>=2.0.0",
         "beautifulsoup4>=4.12.0",

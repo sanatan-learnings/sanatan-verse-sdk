@@ -22,47 +22,56 @@ Embeddings are **not** updated by default. Use `--embeddings` to opt-in, or run 
 
 Additionally, you can regenerate AI content (transliteration, meaning, translation, story) from the canonical source using `--regenerate-content`.
 
-## Collection transliteration profiles
+## Collection transliteration schemes
 
-Set the profile in the **consumer project's** `_data/collections.yml`:
+Select a standard in the **consumer project's** `_data/collections.yml`:
 
 ```yaml
 sundar-kaand:
   enabled: true
-  transliteration_profile: reader-friendly-awadhi-v1
+  transliteration_scheme: iso15919
 ```
 
-Omit the setting, or use `iast`, to preserve the existing IAST prompt and
-validation behavior. The opt-in profile applies only to the named collection;
-no provider, model, canonical text, other collection or existing file is changed.
-Unknown profiles and malformed configuration fail before an inference request.
+Omit the setting, or use `iast`, to preserve the existing IAST generation
+behavior. `iso15919` uses the established `indic-transliteration` library's
+`sanscript.ISO` scheme. There is no custom Awadhi profile. Invalid schemes,
+custom `transliteration_profile` keys and malformed configuration fail before
+inference, including dry runs.
 
-`reader-friendly-awadhi-v1` instructs generation to use these spellings in the
-full transliteration, every word-meaning `roman` and every `phonetic` reading:
+For ISO 15919, the SDK derives the full transliteration and every word-meaning
+`roman` value directly from canonical Devanagari after the model response is
+parsed, before either creation or regeneration returns content to a file writer.
+It does not depend on the model obeying transliteration instructions. Both
+source-word lists must cover all canonical words; missing or foreign words fail
+with a field-specific error and no automatic paid retry.
 
-- च → `ch`, छ → `chh`, च्छ → `chchh`, ष → `ṣh`; retain ś for श.
-- चढि → `chaḍhi`, बिसेषी → `biseṣhī`, चहु → `chahu`.
-- Contextual nasal consonants: उतंग → `utaṅga`, लंका → `laṅkā`,
-  सुंदरायतना → `sundarāyatanā`. The dot on ṅ is above, not below.
-- Nasalized Awadhi vowels use vowel tildes (`nahī̃`, `chahũ`), not `ṃ`, `ṁ`,
-  or literal `~`. For Sanskrit entries identified by a `shloka-` verse ID,
-  unresolved anusvara remains `ṃ`.
-- Keep adjacent vowels separate: चउहट्ट → `cha-uhaṭṭa`, पइसार → `pa-isāra`.
-- Include all canonical words in both reading lists, including particles.
+The library is pinned for reproducible conversion. Its default ISO scheme uses:
 
-After parsing, source-aware validation rejects checked spelling violations,
-missing/foreign word entries and empty readings before generated content is
-returned to the file writer. This applies to new verse generation and content
-regeneration. Violations raise a field-specific error; the SDK does not silently
-rewrite the model's draft or automatically make another paid request. Inspect
-and retry the failed generation after correcting its cause. Dry runs validate
-configuration but bypass checking their placeholder text.
+| Devanagari | ISO 15919 |
+| --- | --- |
+| चढि | caḍhi |
+| बिसेषी | bisēṣī |
+| उतंग | utaṁga |
+| चहु | cahu |
+| चउहट्ट | ca:uhaṭṭa |
+| पइसार | pa:isāra |
 
-These checks cover च/छ order, ष counts, unresolved/malformed nasal notation,
-selected reference words and adjacent-vowel examples, and source-word coverage.
-They are not a complete transliteration engine: other consonants, vowel lengths,
-nasal placement, meter, Awadhi schwa deletion and translation accuracy still need
-editorial review. Keep consumer-side CI checks as a second publication gate.
+These settings retain written anusvara as ṁ and candrabindu as m̐, use ē/ō
+for long e/o, r̥ for ऋ, and colons to distinguish adjacent vowels. No Hindi
+schwa deletion or optional contextual-nasal substitution is applied. Dandas
+are retained; Devanagari digits become Latin digits under the library scheme.
+Unicode output is normalized to NFC. Full verse whitespace is flattened to a
+single line; source words retain their own whitespace.
+
+`phonetic_notes` remain separate language-specific pronunciation guidance and
+are not forced to use transliteration spellings. Source Devanagari, meanings,
+commentary and existing files are not rewritten automatically. Dry runs retain
+placeholder text. New generation still requires editorial review for Awadhi
+pronunciation and meaning. Other Indic source scripts are not supported by this
+Devanagari conversion entry point.
+
+References: [ISO 15919:2001](https://www.iso.org/standard/28333.html) and
+[indic-transliteration](https://github.com/indic-transliteration/indic_transliteration_py).
 
 ## Text generation backend
 
