@@ -53,6 +53,7 @@ import yaml
 
 from verse_sdk.utils.text_generation_config import get_text_generation_config
 from verse_sdk.utils.transliteration import (
+    ISO15919,
     apply_scheme,
     collection_scheme,
     prompt_instructions,
@@ -845,6 +846,19 @@ Grounding and language requirements:
                 part = line_stripped.strip('*` ')
                 result["transliteration"] += (' ' if result['transliteration'] else '') + part
             elif current_section == "phonetic_notes" and line_stripped and "PHONETIC:" in line_stripped:
+                # ISO validation must see invalid entries rather than silently
+                # dropping them in the legacy parser below.
+                if scheme == ISO15919:
+                    fields = {key.strip(): value.strip()
+                              for part in line_stripped.split("|")
+                              for key, separator, value in [part.partition(":")]
+                              if separator}
+                    result["phonetic_notes"].append({
+                        "word": fields.get("PHONETIC", ""),
+                        "phonetic": fields.get("PRONUNCIATION", ""),
+                        "emphasis": fields.get("EMPHASIS", ""),
+                    })
+                    continue
                 # Parse phonetic note entry: PHONETIC: word | PRONUNCIATION: syllables | EMPHASIS: which
                 try:
                     parts = line_stripped.split("|")
@@ -878,6 +892,20 @@ Grounding and language requirements:
                         print(f"  ⚠ Warning: Failed to parse phonetic note: {line_stripped}", file=sys.stderr)
                     pass  # Skip malformed entries
             elif current_section == "word_meanings" and line_stripped and "WORD:" in line_stripped:
+                if scheme == ISO15919:
+                    fields = {key.strip(): value.strip()
+                              for part in line_stripped.split("|")
+                              for key, separator, value in [part.partition(":")]
+                              if separator}
+                    # ROMAN is derived from source; an empty or omitted model
+                    # value must not discard otherwise useful word meanings.
+                    result["word_meanings"].append({
+                        "word": fields.get("WORD", ""),
+                        "roman": fields.get("ROMAN", ""),
+                        "meaning": {"en": fields.get("EN", ""),
+                                    "hi": fields.get("HI", "")},
+                    })
+                    continue
                 # Parse word meaning entry: WORD: ... | ROMAN: ... | EN: ... | HI: ...
                 try:
                     parts = line_stripped.split("|")
@@ -3203,6 +3231,13 @@ Environment Variables:
 
     puranic_context_flag = args.puranic_context
     regenerate_content_flag = args.regenerate_content
+
+    # Validate configuration before selectors, cleanup, or overview/media calls.
+    try:
+        collection_scheme(args.collection)
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        print(f"✗ Invalid transliteration configuration: {error}", file=sys.stderr)
+        sys.exit(1)
 
     # Validate collection
     if not validate_collection(args.collection):

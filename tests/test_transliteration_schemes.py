@@ -128,3 +128,74 @@ def test_dry_run_bypasses_conversion_of_mock_text(tmp_path, monkeypatch):
     result, cost = generate.generate_verse_content('चढि', 'sundar-kaand', dry_run=True)
     assert result['transliteration'] == '[mock transliteration]'
     assert cost == 0
+
+
+@pytest.mark.parametrize('dry_run', [False, True])
+def test_cli_invalid_scheme_stops_before_overview_or_generation(tmp_path, monkeypatch, capsys, dry_run):
+    configure(tmp_path, monkeypatch, 'not-a-standard')
+    overview = Mock()
+    text = Mock()
+    media = Mock()
+    monkeypatch.setattr(generate, 'ensure_collection_overview_images', overview)
+    monkeypatch.setattr(generate, 'generate_verse_content', text)
+    monkeypatch.setattr(generate, 'run_subcommand', media)
+    monkeypatch.setattr('sys.argv', ['verse-generate', '--collection', 'sundar-kaand',
+                                   '--verse', '1', '--image', '--yes']
+                        + (['--dry-run'] if dry_run else []))
+    with pytest.raises(SystemExit) as error:
+        generate.main()
+    assert error.value.code == 1
+    assert 'Invalid transliteration configuration' in capsys.readouterr().err
+    overview.assert_not_called()
+    text.assert_not_called()
+    media.assert_not_called()
+
+
+def mock_draft(monkeypatch, text):
+    response = SimpleNamespace(choices=[SimpleNamespace(finish_reason='stop',
+        message=SimpleNamespace(content=text))])
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-only')
+    monkeypatch.setattr(generate, 'OpenAI', lambda **kw: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=Mock(return_value=response)))))
+
+
+@pytest.mark.parametrize('extra', [
+    'PHONETIC: राम | PRONUNCIATION: rām | EMPHASIS: first',
+    'PHONETIC: जय | PRONUNCIATION: | EMPHASIS: first',
+    'PHONETIC: जय',
+    'PHONETIC: | PRONUNCIATION: jai | EMPHASIS: first',
+])
+@pytest.mark.parametrize('scheme', [ISO15919, IAST])
+def test_extra_invalid_phonetic_entries_rejected_only_in_iso(tmp_path, monkeypatch, extra, scheme):
+    configure(tmp_path, monkeypatch, scheme)
+    mock_draft(monkeypatch, f'''2. TRANSLITERATION:
+jaya
+3. PHONETIC NOTES:
+PHONETIC: जय | PRONUNCIATION: jai | EMPHASIS: first
+{extra}
+4. WORD-BY-WORD MEANINGS:
+WORD: जय | ROMAN: jaya | EN: victory | HI: जय''')
+    if scheme == ISO15919:
+        with pytest.raises(generate.UserFriendlyError, match='phonetic_notes.1'):
+            generate.generate_verse_content('जय', 'sundar-kaand')
+    else:
+        result, _ = generate.generate_verse_content('जय', 'sundar-kaand')
+        assert len(result['phonetic_notes']) == 1
+
+
+@pytest.mark.parametrize('roman_field', ['ROMAN: | ', ''])
+@pytest.mark.parametrize('scheme', [ISO15919, IAST])
+def test_missing_model_roman_is_derived_only_in_iso(tmp_path, monkeypatch, roman_field, scheme):
+    configure(tmp_path, monkeypatch, scheme)
+    mock_draft(monkeypatch, f'''2. TRANSLITERATION:
+jaya
+3. PHONETIC NOTES:
+PHONETIC: जय | PRONUNCIATION: jai | EMPHASIS: first
+4. WORD-BY-WORD MEANINGS:
+WORD: जय | {roman_field}EN: victory | HI: जय''')
+    result, _ = generate.generate_verse_content('जय', 'sundar-kaand')
+    if scheme == ISO15919:
+        assert result['word_meanings'] == [{'word': 'जय', 'roman': 'jaya',
+                                          'meaning': {'en': 'victory', 'hi': 'जय'}}]
+    else:
+        assert result['word_meanings'] == []

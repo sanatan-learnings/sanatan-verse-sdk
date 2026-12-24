@@ -36,14 +36,18 @@ Omit the setting, or use `iast`, to preserve the existing IAST generation
 behavior. `iso15919` uses the established `indic-transliteration` library's
 `sanscript.ISO` scheme. There is no custom Awadhi profile. Invalid schemes,
 custom `transliteration_profile` keys and malformed configuration fail before
-inference, including dry runs.
+inference, including dry runs. CLI preflight checks the scheme before overview
+images or other media generation, and direct text-generation calls also check it.
 
 For ISO 15919, the SDK derives the full transliteration and every word-meaning
 `roman` value directly from canonical Devanagari after the model response is
 parsed, before either creation or regeneration returns content to a file writer.
 It does not depend on the model obeying transliteration instructions. Both
 source-word lists must cover all canonical words; missing or foreign words fail
-with a field-specific error and no automatic paid retry.
+with a field-specific error and no automatic paid retry. ISO parsing retains
+invalid pronunciation entries so validation cannot silently overlook them. Blank
+or omitted model ROMAN values are accepted and derived from the source word;
+the model's bilingual meanings are preserved.
 
 The library is pinned for reproducible conversion. Its default ISO scheme uses:
 
