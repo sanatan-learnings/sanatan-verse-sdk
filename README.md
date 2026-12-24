@@ -7,6 +7,7 @@ Complete toolkit for generating rich multimedia content for spiritual text colle
 - **🔄 Complete Workflow**: Generate media and embeddings from canonical sources - all in one command
 - **📖 Canonical Sources**: Local YAML files ensure text accuracy and quality
 - **Text backend configuration**: Generate verse text with OpenAI or an OpenAI-compatible provider such as NVIDIA Build, with optional token limits and provider-specific request settings; see [text generation settings](docs/commands/verse-generate.md#text-generation-backend).
+- **Standard transliteration schemes**: Derive ISO 15919 transliteration and Roman word glosses from canonical Devanagari using an established library; other collections retain IAST. See [scheme settings](docs/commands/verse-generate.md#collection-transliteration-schemes).
 - **🎨 AI Images**: Generate themed images with DALL-E 3
 - **🎵 Audio Pronunciation**: Full and slow-speed audio with ElevenLabs
 - **🔍 Semantic Search**: Vector embeddings for intelligent verse discovery
